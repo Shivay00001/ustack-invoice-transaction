@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+<title>Invoice &amp; Transaction Management Toolkit — Totals, Format, Duplicates, Aging, Credit Notes, Tax Split, Spikes, Fraud Indicators &amp; Analytics</title>
+<meta name="description" content="Free invoice and transaction management toolkit for Indian small businesses: invoice totals and format (GSTIN pattern) checker, duplicate invoice detector, numbering-gap finder, invoice aging buckets, credit-note and CGST/SGST/IGST tax-split checks, invoice volume spike detector, fraud review indicators, and invoice analytics with a health score. All calculations run in your browser — no data leaves this page.">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "How are invoice totals checked?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Each line is recomputed as quantity x unit price, line discounts and the invoice-level discount come off, then tax is applied to the taxable amount. Example: 10 x Rs 1,000 with 10% line discount plus 5 x Rs 200 gives a gross of Rs 11,000; after Rs 1,000 line discount and Rs 500 invoice discount the taxable amount is Rs 9,500; 18% tax is Rs 1,710, so the correct total is Rs 11,210. Any stated figure differing by more than 1 paisa is flagged." }
+    },
+    {
+      "@type": "Question",
+      "name": "How does invoice aging work?",
+      "acceptedAnswer": { "@type": "Answer", "text": "Outstanding (total minus paid) is bucketed by days past the due date: not due, 1-30, 31-60, 61-90, and over 90 days. Example as of 20 Dec 2026: Rs 10,000 not due, Rs 4,000 in 1-30 days, Rs 3,000 over 90 days, and one invoice fully paid — Rs 17,000 outstanding in total, of which Rs 7,000 (41.18%) is overdue." }
+    },
+    {
+      "@type": "Question",
+      "name": "How is the invoice health score calculated?",
+      "acceptedAnswer": { "@type": "Answer", "text": "It is this toolkit's own documented scale out of 100: 60% of the collection rate plus 40% of the not-overdue share of outstanding. Example: Rs 40,000 billed and Rs 15,000 collected is a 37.5% collection rate; Rs 15,000 of the Rs 25,000 outstanding is overdue (60%), so the score is 0.6 x 37.5 + 0.4 x 40 = 38.5, band At risk (85+ Excellent, 65+ Good, 45+ Watch, below 45 At risk)." }
+    }
+  ]
+}
+</script>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; background: #f4f6f8; color: #1c2733; line-height: 1.5; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: #5a6b7a; margin: 0 0 20px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .tab-btn { border: 1px solid #c8d2dc; background: #fff; color: #1c2733; padding: 10px 16px; border-radius: 8px; cursor: pointer; font-size: 1rem; }
+  .tab-btn[aria-selected="true"] { background: #0b5fff; border-color: #0b5fff; color: #fff; }
+  .panel { background: #fff; border: 1px solid #dbe2e8; border-radius: 12px; padding: 20px; }
+  .panel[hidden] { display: none; }
+  .panel h2 { margin: 0 0 12px; font-size: 1.2rem; }
+  .panel h3 { margin: 24px 0 4px; font-size: 1.05rem; }
+  label { display: block; font-weight: 600; margin: 12px 0 4px; }
+  input[type="number"], input[type="text"], input[type="date"], select { width: 100%; padding: 9px 10px; border: 1px solid #b9c6d2; border-radius: 8px; font-size: 1rem; background: #fff; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+  .check label { margin: 0; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .row > div { flex: 1 1 140px; }
+  .btn { background: #0b5fff; color: #fff; border: 0; padding: 11px 18px; border-radius: 8px; font-size: 1rem; cursor: pointer; margin-top: 16px; }
+  .result { margin-top: 18px; border-top: 1px solid #dbe2e8; padding-top: 14px; overflow-x: auto; }
+  .result table { width: 100%; border-collapse: collapse; }
+  .result th, .result td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #e8edf1; }
+  .result th { color: #5a6b7a; font-weight: 600; }
+  .result td:last-child, .result th:last-child { text-align: right; }
+  .result .total-row td, .result .total-row th { font-weight: 700; border-top: 2px solid #1c2733; }
+  .error { color: #b3261e; margin-top: 12px; }
+  .note { font-size: .9rem; color: #5a6b7a; margin-top: 14px; }
+  .faq { margin-top: 28px; }
+  .faq h2 { font-size: 1.2rem; }
+  .faq details { background: #fff; border: 1px solid #dbe2e8; border-radius: 8px; padding: 12px 14px; margin-bottom: 8px; }
+  .faq summary { font-weight: 600; cursor: pointer; }
+  @media print {
+    body { background: #fff; }
+    .tabs, .btn, .faq, .sub, .note, form { display: none !important; }
+    .panel { border: 0; padding: 0; }
+    .panel[hidden] { display: none; }
+    .wrap { max-width: none; padding: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Invoice &amp; Transaction Management Toolkit</h1>
+  <p class="sub">Totals &amp; format check · Duplicates &amp; numbering gaps · Aging · Credit notes &amp; tax split · Volume spike · Fraud review indicators · Analytics &amp; health score. Everything runs in your browser; nothing is uploaded.</p>
+
+  <div class="tabs" role="tablist" aria-label="Invoice tools">
+    <button class="tab-btn" id="tab-totals" role="tab" aria-selected="true" data-tab="panel-totals">Totals &amp; Format</button>
+    <button class="tab-btn" id="tab-duplicates" role="tab" aria-selected="false" data-tab="panel-duplicates">Duplicates &amp; Numbering</button>
+    <button class="tab-btn" id="tab-aging" role="tab" aria-selected="false" data-tab="panel-aging">Aging</button>
+    <button class="tab-btn" id="tab-credit" role="tab" aria-selected="false" data-tab="panel-credit">Credit &amp; Tax</button>
+    <button class="tab-btn" id="tab-spike" role="tab" aria-selected="false" data-tab="panel-spike">Volume Spike</button>
+    <button class="tab-btn" id="tab-fraud" role="tab" aria-selected="false" data-tab="panel-fraud">Fraud Indicators</button>
+    <button class="tab-btn" id="tab-analytics" role="tab" aria-selected="false" data-tab="panel-analytics">Analytics</button>
+  </div>
+
+  <!-- ============ TAB 1: TOTALS & FORMAT ============ -->
+  <section class="panel" id="panel-totals" role="tabpanel" aria-labelledby="tab-totals">
+    <h2>Invoice Totals Check</h2>
+    <form id="form-totals">
+      <div class="row"><div><label for="tot-qty-1">Line 1 qty</label><input type="number" id="tot-qty-1" min="0" step="any" value="10"></div><div><label for="tot-price-1">Unit price (₹)</label><input type="number" id="tot-price-1" min="0" step="0.01" value="1000"></div><div><label for="tot-discount-1">Line discount (%)</label><input type="number" id="tot-discount-1" min="0" max="100" step="0.01" value="10"></div></div>
+      <div class="row"><div><label for="tot-qty-2">Line 2 qty</label><input type="number" id="tot-qty-2" min="0" step="any" value="5"></div><div><label for="tot-price-2">Unit price (₹)</label><input type="number" id="tot-price-2" min="0" step="0.01" value="200"></div><div><label for="tot-discount-2">Line discount (%)</label><input type="number" id="tot-discount-2" min="0" max="100" step="0.01" value="0"></div></div>
+      <div class="row"><div><label for="tot-qty-3">Line 3 qty</label><input type="number" id="tot-qty-3" min="0" step="any" value=""></div><div><label for="tot-price-3">Unit price (₹)</label><input type="number" id="tot-price-3" min="0" step="0.01" value=""></div><div><label for="tot-discount-3">Line discount (%)</label><input type="number" id="tot-discount-3" min="0" max="100" step="0.01" value=""></div></div>
+      <div class="row">
+        <div><label for="tot-invoice-discount">Invoice discount (₹)</label><input type="number" id="tot-invoice-discount" min="0" step="0.01" value="500"></div>
+        <div><label for="tot-tax-rate">Tax rate (%)</label><input type="number" id="tot-tax-rate" min="0" max="100" step="0.01" value="18"></div>
+      </div>
+      <div class="row">
+        <div><label for="tot-stated-subtotal">Stated subtotal / taxable (₹)</label><input type="number" id="tot-stated-subtotal" min="0" step="0.01" value="9500"></div>
+        <div><label for="tot-stated-tax">Stated tax (₹)</label><input type="number" id="tot-stated-tax" min="0" step="0.01" value="1710"></div>
+        <div><label for="tot-stated-total">Stated total (₹)</label><input type="number" id="tot-stated-total" min="0" step="0.01" value="11210"></div>
+      </div>
+      <button class="btn" type="submit" id="tot-submit">Check totals</button>
+    </form>
+    <div class="result" id="totals-result" hidden>
+      <table><thead><tr><th>Line</th><th>Qty</th><th>Unit price</th><th>Gross</th><th>Discount</th><th>Net</th></tr></thead>
+      <tbody id="tot-lines"></tbody></table>
+      <table><tbody>
+        <tr><th>Gross subtotal</th><td id="tot-r-gross"></td></tr>
+        <tr><th>Line discounts</th><td id="tot-r-linediscount"></td></tr>
+        <tr><th>Taxable amount</th><td id="tot-r-taxable"></td></tr>
+        <tr><th>Tax</th><td id="tot-r-tax"></td></tr>
+        <tr class="total-row"><th>Correct total</th><td id="tot-r-total"></td></tr>
+        <tr><th>Status</th><td id="tot-r-status"></td></tr>
+      </tbody></table>
+      <p class="note" id="tot-note"></p>
+    </div>
+    <p class="error" id="totals-error" hidden></p>
+
+    <h3>Invoice Format Check</h3>
+    <form id="form-format">
+      <div class="row">
+        <div><label for="fmt-number">Invoice number</label><input type="text" id="fmt-number" value="INV-1"></div>
+        <div><label for="fmt-date">Invoice date</label><input type="date" id="fmt-date" value="2026-12-01"></div>
+      </div>
+      <div class="row">
+        <div><label for="fmt-seller">Seller name</label><input type="text" id="fmt-seller" value="VQ"></div>
+        <div><label for="fmt-buyer">Buyer name</label><input type="text" id="fmt-buyer" value="Buyer"></div>
+      </div>
+      <div class="row">
+        <div><label for="fmt-seller-gstin">Seller GSTIN</label><input type="text" id="fmt-seller-gstin" value="27ABCDE1234F1Z5"></div>
+        <div><label for="fmt-buyer-gstin">Buyer GSTIN (if any)</label><input type="text" id="fmt-buyer-gstin" value=""></div>
+      </div>
+      <div class="row">
+        <div><label for="fmt-items">Number of line items</label><input type="number" id="fmt-items" min="0" step="1" value="1"></div>
+        <div><label for="fmt-total">Invoice total (₹)</label><input type="number" id="fmt-total" min="0" step="0.01" value="11800"></div>
+        <div><label for="fmt-place">Place of supply (state code)</label><input type="text" id="fmt-place" value="27"></div>
+      </div>
+      <div class="check"><input type="checkbox" id="fmt-require-gstin" checked><label for="fmt-require-gstin">Seller GSTIN is required</label></div>
+      <div class="check"><input type="checkbox" id="fmt-require-place" checked><label for="fmt-require-place">Place of supply is required</label></div>
+      <button class="btn" type="submit" id="fmt-submit">Check format</button>
+    </form>
+    <div class="result" id="format-result" hidden>
+      <table><tbody>
+        <tr><th>Status</th><td id="fmt-r-status"></td></tr>
+        <tr><th>Missing fields</th><td id="fmt-r-missing"></td></tr>
+        <tr><th>Format issues</th><td id="fmt-r-issues"></td></tr>
+      </tbody></table>
+      <p class="note" id="fmt-note"></p>
+    </div>
+    <p class="error" id="format-error" hidden></p>
+    <p class="note">Totals are recomputed from quantity × unit price, minus line and invoice discounts, plus tax; any stated figure off by more than 1 paisa is flagged (blank stated figures are skipped). The GSTIN check is format-only — the 15-character pattern, no checksum and no GST portal lookup.</p>
+  </section>
+
+  <!-- ============ TAB 2: DUPLICATES & NUMBERING ============ -->
+  <section class="panel" id="panel-duplicates" role="tabpanel" aria-labelledby="tab-duplicates" hidden>
+    <h2>Duplicate Invoice Detector</h2>
+    <form id="form-duplicates">
+      <div class="row"><div><label for="dup-number-1">Invoice 1 number</label><input type="text" id="dup-number-1" value="INV-1"></div><div><label for="dup-buyer-1">Buyer</label><input type="text" id="dup-buyer-1" value="Acme"></div><div><label for="dup-date-1">Date</label><input type="date" id="dup-date-1" value="2026-12-01"></div><div><label for="dup-total-1">Total (₹)</label><input type="number" id="dup-total-1" min="0" step="0.01" value="10000"></div></div>
+      <div class="row"><div><label for="dup-number-2">Invoice 2 number</label><input type="text" id="dup-number-2" value="INV-1"></div><div><label for="dup-buyer-2">Buyer</label><input type="text" id="dup-buyer-2" value="Other"></div><div><label for="dup-date-2">Date</label><input type="date" id="dup-date-2" value="2026-12-02"></div><div><label for="dup-total-2">Total (₹)</label><input type="number" id="dup-total-2" min="0" step="0.01" value="5000"></div></div>
+      <div class="row"><div><label for="dup-number-3">Invoice 3 number</label><input type="text" id="dup-number-3" value="INV-2"></div><div><label for="dup-buyer-3">Buyer</label><input type="text" id="dup-buyer-3" value="Beta"></div><div><label for="dup-date-3">Date</label><input type="date" id="dup-date-3" value="2026-12-03"></div><div><label for="dup-total-3">Total (₹)</label><input type="number" id="dup-total-3" min="0" step="0.01" value="7000"></div></div>
+      <div class="row"><div><label for="dup-number-4">Invoice 4 number</label><input type="text" id="dup-number-4" value="INV-3"></div><div><label for="dup-buyer-4">Buyer</label><input type="text" id="dup-buyer-4" value="beta"></div><div><label for="dup-date-4">Date</label><input type="date" id="dup-date-4" value="2026-12-03"></div><div><label for="dup-total-4">Total (₹)</label><input type="number" id="dup-total-4" min="0" step="0.01" value="7000"></div></div>
+      <div class="row"><div><label for="dup-number-5">Invoice 5 number</label><input type="text" id="dup-number-5" value=""></div><div><label for="dup-buyer-5">Buyer</label><input type="text" id="dup-buyer-5" value=""></div><div><label for="dup-date-5">Date</label><input type="date" id="dup-date-5" value=""></div><div><label for="dup-total-5">Total (₹)</label><input type="number" id="dup-total-5" min="0" step="0.01" value=""></div></div>
+      <button class="btn" type="submit" id="dup-submit">Find duplicates</button>
+    </form>
+    <div class="result" id="duplicates-result" hidden>
+      <table><thead><tr><th>Invoice(s)</th><th>Finding</th><th>Detail</th></tr></thead>
+      <tbody id="dup-lines"></tbody></table>
+      <table><tbody>
+        <tr><th>Invoices checked</th><td id="dup-r-count"></td></tr>
+        <tr><th>Status</th><td id="dup-r-status"></td></tr>
+      </tbody></table>
+      <p class="note" id="dup-note"></p>
+    </div>
+    <p class="error" id="duplicates-error" hidden></p>
+
+    <h3>Invoice Numbering Gaps</h3>
+    <form id="form-numbering">
+      <div class="row"><div><label for="num-value-1">Invoice number 1</label><input type="text" id="num-value-1" value="INV-001"></div><div><label for="num-value-2">Invoice number 2</label><input type="text" id="num-value-2" value="INV-002"></div></div>
+      <div class="row"><div><label for="num-value-3">Invoice number 3</label><input type="text" id="num-value-3" value="INV-004"></div><div><label for="num-value-4">Invoice number 4</label><input type="text" id="num-value-4" value="INV-004"></div></div>
+      <div class="row"><div><label for="num-value-5">Invoice number 5</label><input type="text" id="num-value-5" value="INV-007"></div><div><label for="num-value-6">Invoice number 6</label><input type="text" id="num-value-6" value=""></div></div>
+      <button class="btn" type="submit" id="num-submit">Check sequence</button>
+    </form>
+    <div class="result" id="numbering-result" hidden>
+      <table><thead><tr><th>Prefix</th><th>Range</th><th>Gaps</th><th>Duplicates</th></tr></thead>
+      <tbody id="num-lines"></tbody></table>
+      <table><tbody>
+        <tr><th>Total gaps</th><td id="num-r-gaps"></td></tr>
+        <tr><th>Total duplicates</th><td id="num-r-duplicates"></td></tr>
+      </tbody></table>
+      <p class="note" id="num-note"></p>
+    </div>
+    <p class="error" id="numbering-error" hidden></p>
+    <p class="note">Exact duplicate numbers are flagged, plus suspect groups sharing buyer + date + total under different numbers. Numbering is checked per prefix on the trailing number, so INV-001 and INV-1 count as the same number.</p>
+  </section>
+
+  <!-- ============ TAB 3: AGING ============ -->
+  <section class="panel" id="panel-aging" role="tabpanel" aria-labelledby="tab-aging" hidden>
+    <h2>Invoice Aging Tracker</h2>
+    <form id="form-aging">
+      <div class="row"><div><label for="age-asof">As of date</label><input type="date" id="age-asof" value="2026-12-20" required></div></div>
+      <div class="row"><div><label for="age-number-1">Invoice 1 number</label><input type="text" id="age-number-1" value="A"></div><div><label for="age-due-1">Due date</label><input type="date" id="age-due-1" value="2026-12-25"></div><div><label for="age-total-1">Total (₹)</label><input type="number" id="age-total-1" min="0" step="0.01" value="10000"></div><div><label for="age-paid-1">Paid (₹)</label><input type="number" id="age-paid-1" min="0" step="0.01" value="0"></div></div>
+      <div class="row"><div><label for="age-number-2">Invoice 2 number</label><input type="text" id="age-number-2" value="B"></div><div><label for="age-due-2">Due date</label><input type="date" id="age-due-2" value="2026-11-20"></div><div><label for="age-total-2">Total (₹)</label><input type="number" id="age-total-2" min="0" step="0.01" value="5000"></div><div><label for="age-paid-2">Paid (₹)</label><input type="number" id="age-paid-2" min="0" step="0.01" value="1000"></div></div>
+      <div class="row"><div><label for="age-number-3">Invoice 3 number</label><input type="text" id="age-number-3" value="C"></div><div><label for="age-due-3">Due date</label><input type="date" id="age-due-3" value="2026-09-01"></div><div><label for="age-total-3">Total (₹)</label><input type="number" id="age-total-3" min="0" step="0.01" value="3000"></div><div><label for="age-paid-3">Paid (₹)</label><input type="number" id="age-paid-3" min="0" step="0.01" value="0"></div></div>
+      <div class="row"><div><label for="age-number-4">Invoice 4 number</label><input type="text" id="age-number-4" value="D"></div><div><label for="age-due-4">Due date</label><input type="date" id="age-due-4" value="2026-11-01"></div><div><label for="age-total-4">Total (₹)</label><input type="number" id="age-total-4" min="0" step="0.01" value="2000"></div><div><label for="age-paid-4">Paid (₹)</label><input type="number" id="age-paid-4" min="0" step="0.01" value="2000"></div></div>
+      <div class="row"><div><label for="age-number-5">Invoice 5 number</label><input type="text" id="age-number-5" value=""></div><div><label for="age-due-5">Due date</label><input type="date" id="age-due-5" value=""></div><div><label for="age-total-5">Total (₹)</label><input type="number" id="age-total-5" min="0" step="0.01" value=""></div><div><label for="age-paid-5">Paid (₹)</label><input type="number" id="age-paid-5" min="0" step="0.01" value=""></div></div>
+      <button class="btn" type="submit" id="age-submit">Age invoices</button>
+    </form>
+    <div class="result" id="aging-result" hidden>
+      <table><thead><tr><th>Invoice</th><th>Outstanding</th><th>Days overdue</th><th>Bucket</th></tr></thead>
+      <tbody id="age-lines"></tbody></table>
+      <table><tbody>
+        <tr><th>Not due</th><td id="age-r-notdue"></td></tr>
+        <tr><th>1–30 days overdue</th><td id="age-r-1to30"></td></tr>
+        <tr><th>31–60 days overdue</th><td id="age-r-31to60"></td></tr>
+        <tr><th>61–90 days overdue</th><td id="age-r-61to90"></td></tr>
+        <tr><th>Over 90 days overdue</th><td id="age-r-over90"></td></tr>
+        <tr class="total-row"><th>Total outstanding</th><td id="age-r-outstanding"></td></tr>
+        <tr><th>Overdue</th><td id="age-r-overdue"></td></tr>
+      </tbody></table>
+      <p class="note" id="age-note"></p>
+    </div>
+    <p class="error" id="aging-error" hidden></p>
+    <p class="note">Outstanding = total − paid, bucketed by days past the due date. Fully paid invoices are shown as Paid and excluded from the buckets.</p>
+  </section>
+
+  <!-- ============ TAB 4: CREDIT & TAX ============ -->
+  <section class="panel" id="panel-credit" role="tabpanel" aria-labelledby="tab-credit" hidden>
+    <h2>Credit Note Check</h2>
+    <form id="form-credit">
+      <div class="row"><div><label for="cn-invoice-total">Original invoice total (₹)</label><input type="number" id="cn-invoice-total" min="0" step="0.01" value="10000" required></div></div>
+      <div class="row"><div><label for="cn-number-1">Credit note 1 number</label><input type="text" id="cn-number-1" value="CN-1"></div><div><label for="cn-amount-1">Amount (₹)</label><input type="number" id="cn-amount-1" min="0" step="0.01" value="2000"></div></div>
+      <div class="row"><div><label for="cn-number-2">Credit note 2 number</label><input type="text" id="cn-number-2" value="CN-2"></div><div><label for="cn-amount-2">Amount (₹)</label><input type="number" id="cn-amount-2" min="0" step="0.01" value="1500"></div></div>
+      <div class="row"><div><label for="cn-number-3">Credit note 3 number</label><input type="text" id="cn-number-3" value=""></div><div><label for="cn-amount-3">Amount (₹)</label><input type="number" id="cn-amount-3" min="0" step="0.01" value=""></div></div>
+      <button class="btn" type="submit" id="cn-submit">Check credit notes</button>
+    </form>
+    <div class="result" id="credit-result" hidden>
+      <table><tbody>
+        <tr><th>Total credit</th><td id="cn-r-total"></td></tr>
+        <tr class="total-row"><th>Still collectible</th><td id="cn-r-remaining"></td></tr>
+        <tr><th>Status</th><td id="cn-r-status"></td></tr>
+        <tr><th>Duplicate credit-note numbers</th><td id="cn-r-duplicates"></td></tr>
+      </tbody></table>
+      <p class="note" id="cn-note"></p>
+    </div>
+    <p class="error" id="credit-error" hidden></p>
+
+    <h3>Tax Split Check (CGST / SGST / IGST)</h3>
+    <form id="form-tax">
+      <div class="row">
+        <div><label for="tax-taxable">Taxable amount (₹)</label><input type="number" id="tax-taxable" min="0" step="0.01" value="10000" required></div>
+        <div><label for="tax-rate">Tax rate (%)</label><input type="number" id="tax-rate" min="0" max="100" step="0.01" value="18" required></div>
+      </div>
+      <div class="row">
+        <div><label for="tax-seller-state">Seller state code</label><input type="text" id="tax-seller-state" value="27"></div>
+        <div><label for="tax-place-state">Place-of-supply state code</label><input type="text" id="tax-place-state" value="27"></div>
+      </div>
+      <div class="row">
+        <div><label for="tax-cgst">Stated CGST (₹)</label><input type="number" id="tax-cgst" min="0" step="0.01" value="900"></div>
+        <div><label for="tax-sgst">Stated SGST (₹)</label><input type="number" id="tax-sgst" min="0" step="0.01" value="900"></div>
+        <div><label for="tax-igst">Stated IGST (₹)</label><input type="number" id="tax-igst" min="0" step="0.01" value="0"></div>
+      </div>
+      <button class="btn" type="submit" id="tax-submit">Check tax split</button>
+    </form>
+    <div class="result" id="tax-result" hidden>
+      <table><tbody>
+        <tr><th>Supply type</th><td id="tax-r-kind"></td></tr>
+        <tr><th>Total tax</th><td id="tax-r-tax"></td></tr>
+        <tr><th>Expected CGST</th><td id="tax-r-cgst"></td></tr>
+        <tr><th>Expected SGST</th><td id="tax-r-sgst"></td></tr>
+        <tr><th>Expected IGST</th><td id="tax-r-igst"></td></tr>
+        <tr><th>Status</th><td id="tax-r-status"></td></tr>
+      </tbody></table>
+      <p class="note" id="tax-note"></p>
+    </div>
+    <p class="error" id="tax-error" hidden></p>
+    <p class="note">Same seller and place-of-supply state code means intra-state: CGST + SGST halves. Different codes mean inter-state: full IGST. Credit notes must never exceed the original invoice value.</p>
+  </section>
+
+  <!-- ============ TAB 5: VOLUME SPIKE ============ -->
+  <section class="panel" id="panel-spike" role="tabpanel" aria-labelledby="tab-spike" hidden>
+    <h2>Invoice Volume Spike Detector</h2>
+    <form id="form-spike">
+      <div class="row"><div><label for="spk-multiple">Spike threshold (× daily average)</label><input type="number" id="spk-multiple" min="0" step="0.1" value="2"></div></div>
+      <div class="row"><div><label for="spk-date-1">Day 1 date</label><input type="date" id="spk-date-1" value="2026-12-01"></div><div><label for="spk-count-1">Invoices that day</label><input type="number" id="spk-count-1" min="0" step="1" value="10"></div></div>
+      <div class="row"><div><label for="spk-date-2">Day 2 date</label><input type="date" id="spk-date-2" value="2026-12-02"></div><div><label for="spk-count-2">Invoices that day</label><input type="number" id="spk-count-2" min="0" step="1" value="12"></div></div>
+      <div class="row"><div><label for="spk-date-3">Day 3 date</label><input type="date" id="spk-date-3" value="2026-12-03"></div><div><label for="spk-count-3">Invoices that day</label><input type="number" id="spk-count-3" min="0" step="1" value="11"></div></div>
+      <div class="row"><div><label for="spk-date-4">Day 4 date</label><input type="date" id="spk-date-4" value="2026-12-04"></div><div><label for="spk-count-4">Invoices that day</label><input type="number" id="spk-count-4" min="0" step="1" value="40"></div></div>
+      <div class="row"><div><label for="spk-date-5">Day 5 date</label><input type="date" id="spk-date-5" value="2026-12-05"></div><div><label for="spk-count-5">Invoices that day</label><input type="number" id="spk-count-5" min="0" step="1" value="9"></div></div>
+      <div class="row"><div><label for="spk-date-6">Day 6 date</label><input type="date" id="spk-date-6" value=""></div><div><label for="spk-count-6">Invoices that day</label><input type="number" id="spk-count-6" min="0" step="1" value=""></div></div>
+      <button class="btn" type="submit" id="spk-submit">Detect spikes</button>
+    </form>
+    <div class="result" id="spike-result" hidden>
+      <table><thead><tr><th>Spike date</th><th>Invoices</th><th>Vs average</th></tr></thead>
+      <tbody id="spk-lines"></tbody></table>
+      <table><tbody>
+        <tr><th>Total invoices</th><td id="spk-r-total"></td></tr>
+        <tr><th>Average per day</th><td id="spk-r-average"></td></tr>
+        <tr><th>Spike limit</th><td id="spk-r-limit"></td></tr>
+        <tr><th>Spike days</th><td id="spk-r-spikes"></td></tr>
+      </tbody></table>
+      <p class="note" id="spk-note"></p>
+    </div>
+    <p class="error" id="spike-error" hidden></p>
+    <p class="note">A day spikes when its invoice count exceeds the threshold multiple of the daily average (the average includes the spike days — this toolkit's documented convention; default multiple 2).</p>
+  </section>
+
+  <!-- ============ TAB 6: FRAUD INDICATORS ============ -->
+  <section class="panel" id="panel-fraud" role="tabpanel" aria-labelledby="tab-fraud" hidden>
+    <h2>Fraud Review Indicators</h2>
+    <form id="form-fraud">
+      <div class="row"><div><label for="frd-threshold">Approval threshold (₹)</label><input type="number" id="frd-threshold" min="0" step="0.01" value="50000" required></div></div>
+      <div class="row"><div><label for="frd-number-1">Invoice 1 number</label><input type="text" id="frd-number-1" value="A"></div><div><label for="frd-buyer-1">Buyer</label><input type="text" id="frd-buyer-1" value="Acme"></div><div><label for="frd-total-1">Total (₹)</label><input type="number" id="frd-total-1" min="0" step="0.01" value="50000"></div></div>
+      <div class="row"><div><label for="frd-number-2">Invoice 2 number</label><input type="text" id="frd-number-2" value="B"></div><div><label for="frd-buyer-2">Buyer</label><input type="text" id="frd-buyer-2" value="Beta"></div><div><label for="frd-total-2">Total (₹)</label><input type="number" id="frd-total-2" min="0" step="0.01" value="47500"></div></div>
+      <div class="row"><div><label for="frd-number-3">Invoice 3 number</label><input type="text" id="frd-number-3" value="C"></div><div><label for="frd-buyer-3">Buyer</label><input type="text" id="frd-buyer-3" value="Gamma"></div><div><label for="frd-total-3">Total (₹)</label><input type="number" id="frd-total-3" min="0" step="0.01" value="12345"></div></div>
+      <div class="row"><div><label for="frd-number-4">Invoice 4 number</label><input type="text" id="frd-number-4" value="D"></div><div><label for="frd-buyer-4">Buyer</label><input type="text" id="frd-buyer-4" value="Gamma"></div><div><label for="frd-total-4">Total (₹)</label><input type="number" id="frd-total-4" min="0" step="0.01" value="12345"></div></div>
+      <div class="row"><div><label for="frd-number-5">Invoice 5 number</label><input type="text" id="frd-number-5" value="E"></div><div><label for="frd-buyer-5">Buyer</label><input type="text" id="frd-buyer-5" value="Delta"></div><div><label for="frd-total-5">Total (₹)</label><input type="number" id="frd-total-5" min="0" step="0.01" value="7777"></div></div>
+      <div class="row"><div><label for="frd-number-6">Invoice 6 number</label><input type="text" id="frd-number-6" value=""></div><div><label for="frd-buyer-6">Buyer</label><input type="text" id="frd-buyer-6" value=""></div><div><label for="frd-total-6">Total (₹)</label><input type="number" id="frd-total-6" min="0" step="0.01" value=""></div></div>
+      <button class="btn" type="submit" id="frd-submit">Scan for indicators</button>
+    </form>
+    <div class="result" id="fraud-result" hidden>
+      <table><thead><tr><th>Invoice</th><th>Buyer</th><th>Total</th><th>Indicators</th></tr></thead>
+      <tbody id="frd-lines"></tbody></table>
+      <table><tbody>
+        <tr><th>Flagged for review</th><td id="frd-r-flagged"></td></tr>
+      </tbody></table>
+      <p class="note" id="frd-note"></p>
+    </div>
+    <p class="error" id="fraud-error" hidden></p>
+    <p class="note"><strong>Review indicators only — not proof of fraud.</strong> Three patterns are flagged: round amounts (exact multiples of ₹1,000), amounts just below your approval threshold (90% up to the threshold), and the same buyer billed the same amount more than once. Every flag has innocent explanations; a human must check the documents.</p>
+  </section>
+
+  <!-- ============ TAB 7: ANALYTICS ============ -->
+  <section class="panel" id="panel-analytics" role="tabpanel" aria-labelledby="tab-analytics" hidden>
+    <h2>Invoice Analytics &amp; Health Score</h2>
+    <form id="form-analytics">
+      <div class="row"><div><label for="anl-asof">As of date</label><input type="date" id="anl-asof" value="2026-12-20" required></div></div>
+      <div class="row"><div><label for="anl-number-1">Invoice 1 number</label><input type="text" id="anl-number-1" value="1"></div><div><label for="anl-date-1">Invoice date</label><input type="date" id="anl-date-1" value="2026-11-01"></div><div><label for="anl-due-1">Due date</label><input type="date" id="anl-due-1" value="2026-11-15"></div><div><label for="anl-total-1">Total (₹)</label><input type="number" id="anl-total-1" min="0" step="0.01" value="10000"></div><div><label for="anl-paid-1">Paid (₹)</label><input type="number" id="anl-paid-1" min="0" step="0.01" value="10000"></div><div><label for="anl-paid-date-1">Paid date (if paid)</label><input type="date" id="anl-paid-date-1" value="2026-11-11"></div></div>
+      <div class="row"><div><label for="anl-number-2">Invoice 2 number</label><input type="text" id="anl-number-2" value="2"></div><div><label for="anl-date-2">Invoice date</label><input type="date" id="anl-date-2" value="2026-11-01"></div><div><label for="anl-due-2">Due date</label><input type="date" id="anl-due-2" value="2026-12-01"></div><div><label for="anl-total-2">Total (₹)</label><input type="number" id="anl-total-2" min="0" step="0.01" value="20000"></div><div><label for="anl-paid-2">Paid (₹)</label><input type="number" id="anl-paid-2" min="0" step="0.01" value="5000"></div><div><label for="anl-paid-date-2">Paid date (if paid)</label><input type="date" id="anl-paid-date-2" value=""></div></div>
+      <div class="row"><div><label for="anl-number-3">Invoice 3 number</label><input type="text" id="anl-number-3" value="3"></div><div><label for="anl-date-3">Invoice date</label><input type="date" id="anl-date-3" value="2026-12-01"></div><div><label for="anl-due-3">Due date</label><input type="date" id="anl-due-3" value="2026-12-25"></div><div><label for="anl-total-3">Total (₹)</label><input type="number" id="anl-total-3" min="0" step="0.01" value="10000"></div><div><label for="anl-paid-3">Paid (₹)</label><input type="number" id="anl-paid-3" min="0" step="0.01" value="0"></div><div><label for="anl-paid-date-3">Paid date (if paid)</label><input type="date" id="anl-paid-date-3" value=""></div></div>
+      <div class="row"><div><label for="anl-number-4">Invoice 4 number</label><input type="text" id="anl-number-4" value=""></div><div><label for="anl-date-4">Invoice date</label><input type="date" id="anl-date-4" value=""></div><div><label for="anl-due-4">Due date</label><input type="date" id="anl-due-4" value=""></div><div><label for="anl-total-4">Total (₹)</label><input type="number" id="anl-total-4" min="0" step="0.01" value=""></div><div><label for="anl-paid-4">Paid (₹)</label><input type="number" id="anl-paid-4" min="0" step="0.01" value=""></div><div><label for="anl-paid-date-4">Paid date (if paid)</label><input type="date" id="anl-paid-date-4" value=""></div></div>
+      <button class="btn" type="submit" id="anl-submit">Analyse invoices</button>
+    </form>
+    <div class="result" id="analytics-result" hidden>
+      <table><tbody>
+        <tr><th>Total billed</th><td id="anl-r-billed"></td></tr>
+        <tr><th>Total collected</th><td id="anl-r-collected"></td></tr>
+        <tr><th>Outstanding</th><td id="anl-r-outstanding"></td></tr>
+        <tr><th>Collection rate</th><td id="anl-r-collection"></td></tr>
+        <tr><th>Overdue outstanding</th><td id="anl-r-overdue"></td></tr>
+        <tr><th>Average invoice value</th><td id="anl-r-average"></td></tr>
+        <tr><th>Average days to pay</th><td id="anl-r-days"></td></tr>
+        <tr class="total-row"><th>Health score (out of 100)</th><td id="anl-r-score"></td></tr>
+        <tr><th>Band</th><td id="anl-r-band"></td></tr>
+      </tbody></table>
+      <p class="note" id="anl-note"></p>
+    </div>
+    <p class="error" id="analytics-error" hidden></p>
+    <p class="note">Health score is this toolkit's own documented scale: 60% collection rate + 40% not-overdue share of outstanding (full not-overdue credit when nothing is outstanding). Bands: 85+ Excellent, 65+ Good, 45+ Watch, below 45 At risk.</p>
+  </section>
+
+  <section class="faq">
+    <h2>Common questions</h2>
+    <details><summary>How are invoice totals checked?</summary>
+      <p>Each line is recomputed as quantity × unit price, line discounts and the invoice-level discount come off, then tax is applied to the taxable amount. Example: 10 × ₹1,000 with 10% line discount plus 5 × ₹200 gives a gross of ₹11,000; after ₹1,000 line discount and ₹500 invoice discount the taxable amount is ₹9,500; 18% tax is ₹1,710, so the correct total is ₹11,210. Any stated figure differing by more than 1 paisa is flagged.</p>
+    </details>
+    <details><summary>How does invoice aging work?</summary>
+      <p>Outstanding (total minus paid) is bucketed by days past the due date: not due, 1–30, 31–60, 61–90, and over 90 days. Example as of 20 Dec 2026: ₹10,000 not due, ₹4,000 in 1–30 days, ₹3,000 over 90 days, and one invoice fully paid — ₹17,000 outstanding in total, of which ₹7,000 (41.18%) is overdue.</p>
+    </details>
+    <details><summary>How is the invoice health score calculated?</summary>
+      <p>It is this toolkit's own documented scale out of 100: 60% of the collection rate plus 40% of the not-overdue share of outstanding. Example: ₹40,000 billed and ₹15,000 collected is a 37.5% collection rate; ₹15,000 of the ₹25,000 outstanding is overdue (60%), so the score is 0.6 × 37.5 + 0.4 × 40 = 38.5, band At risk (85+ Excellent, 65+ Good, 45+ Watch, below 45 At risk).</p>
+    </details>
+  </section>
+</div>
+<script src="invoice.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
